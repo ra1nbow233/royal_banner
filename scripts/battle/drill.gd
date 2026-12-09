@@ -11,6 +11,7 @@ var layout: DrillMap
 var navigation: NavigationService
 var ground_layer := MeshInstance2D.new()
 var map_bounds: Rect2
+var scenery: Dictionary[Vector2i, String] = {}
 var overview_layer := MeshInstance2D.new()
 var overview_people := MultiMeshInstance2D.new()
 var registry := UnitRegistry.new()
@@ -61,6 +62,9 @@ func apply_scenario(index: int, count: int, mixed: bool) -> bool:
 		return false
 
 	layout = candidate
+	scenery = layout.blocked.duplicate()
+	for cell in layout.trees:
+		scenery[cell] = "tree"
 	navigation = NavigationService.new(layout)
 	registry = UnitRegistry.new()
 	selected.clear()
@@ -371,7 +375,9 @@ func _panel() -> StyleBoxFlat:
 
 
 func _refresh_hud() -> void:
-	_summary.text = "V0.1.1 · 已选 %d · 在场 %d / %d · %d × %d 格" % [selected.size(), registry.count(), layout.capacity, layout.size.x, layout.size.y]
+	_summary.text = "V%s · 已选 %d · 在场 %d / %d · %d × %d 格" % [
+		ProjectSettings.get_setting("application/config/version"), selected.size(),
+		registry.count(), layout.capacity, layout.size.x, layout.size.y]
 	_feedback.text = message
 
 
@@ -411,13 +417,13 @@ func _terrain_mesh() -> ArrayMesh:
 func _overview_mesh() -> ArrayMesh:
 	var vertices := PackedVector2Array()
 	var colors := PackedColorArray()
-	var cells := layout.blocked.keys()
+	var cells := scenery.keys()
 	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x + a.y < b.x + b.y)
 	var materials := {"stone": Color("#a8a697"), "wall": Color("#b09367"),
 		"rock": Color("#96978c"), "store": Color("#cbab83")}
 	for cell in cells:
 		var point := project_ground(Vector2(cell))
-		var kind := layout.blocked[cell]
+		var kind := scenery[cell]
 		if kind == "tree":
 			_append_face(vertices, colors, _diamond(point), Color("#42543e"))
 			_append_face(vertices, colors, PackedVector2Array([point - Vector2(0, 61),
@@ -491,8 +497,8 @@ func _draw() -> void:
 	var visible := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
 	visible = visible.grow(95)
 	if not overview_layer.visible:
-		for cell in navigation.blocked:
-			var kind := navigation.blocked[cell]
+		for cell in scenery:
+			var kind := scenery[cell]
 			var point := project_ground(Vector2(cell))
 			if kind != "water" and visible.has_point(point):
 				ordered.append({"point": point, "kind": kind})
