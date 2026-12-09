@@ -19,3 +19,17 @@
 首个通过 CI 的版本对应提交 `e3684fda0bfc3d64f47ee9128f84acb91cc33eab`。CI 完成官方依赖校验、21 项自动检查、Windows x64 导出、PCK 启动、ZIP 完整性检查及产物上传。[构建记录](https://github.com/ra1nbow233/royal_banner/actions/runs/48272822421) · [验证和导出日志](https://github.com/ra1nbow233/royal_banner/actions/runs/48272822421/artifacts/16267388175)
 
 用有私有仓库权限的 GitHub 账号下载产物，保留期 30 天。解开 Actions 外层压缩包后，完整解开试玩 ZIP，运行 RoyalBanner.exe。[Windows x64 下载](https://github.com/ra1nbow233/royal_banner/actions/runs/48272822421/artifacts/16268086764) · [试玩清单](docs/PLAYTEST_V0.1.md)
+
+## V0.1.1 · Windows 试玩反馈与地图规模
+
+Windows 人工试玩反馈显示原边境地图容纳 200 人时过密。边境试炼保留 36×30 的基础布置和 21 人开场。新增 60×48 河谷哨堡、96×76 双桥石堡和 132×104 山口要塞。实际地图尺寸增加，投影仍为 64×32 像素/格，人物模型和移动速度沿用 V0.1。
+
+容量取有效战术区域每 11 个可通行格支持一人、两格间隔的实际部署位，以及 200 人硬上限中的最小值。有效区域包括驻军庭院、敌军集结地、机动区和后勤预留地。计算结果依次为 28、66、200、200。该系数是当前演练的人群密度预留，可随人工反馈调整。双桥石堡支持 100 人驻防、100 人在外集结；亦可布置 200 人全员可控演练。地形和远景障碍图形按地图生成，复用于镜头运动期间。
+
+`./tools/verify.sh` 全部 43 项通过。覆盖四图满额部署、人数输入与地图独立选择、小地图超额拦截及原 21 人开场、大地图双阵营 100+100 分区、80 格以上寻路、100 人强制通过同一三格宽城门和桥梁、两格到位间距，以及超大型地图 200 人命令完成和全图镜头。全局上限仍由人物登记统一执行。
+
+窄门通行阶段可能发生瞬时重叠。目前双阵营中的敌军用于集结占位。Windows 实机性能及新版人工验收待确认。[试玩说明](docs/PLAYTEST_V0.1.1.md)
+
+Linux Xvfb / Mesa llvmpipe 图形实测。通过 `.tools/godot --path . --audio-driver Dummy --resolution 1366x768 --script res://scripts/tests/visual_map_scale.gd` 运行，并以 1920×1080 重复。大型双阵营开场截图已检查；超大型全图视角测量 200 人移动的 180 帧。1366×768 平均 20.5 FPS、P95 帧时 112.6 ms，1920×1080 平均 20.8 FPS、P95 帧时 71.2 ms；两次采样结束时寻路队列均为零。软件渲染帧率未达 60 FPS 目标，Windows 硬件渲染表现待测。全图使用批量绘制的阵营标记，放大后显示原有人物模型。
+
+V0.1.1 Windows 试玩包对应提交 `c45daf302cef098e3c7d76552f001d1cf2dcb28e`。GitHub Actions 已通过 43 项检查、Windows x64 导出和 PCK 启动验证。[构建记录](https://github.com/ra1nbow233/royal_banner/actions/runs/48280022857) · [试玩包](https://github.com/ra1nbow233/royal_banner/actions/runs/48280022857/artifacts/16270044054) · [构建日志](https://github.com/ra1nbow233/royal_banner/actions/runs/48280022857/artifacts/16272115167)
