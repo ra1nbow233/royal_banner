@@ -136,7 +136,16 @@ func _test_map_scale(trial: Trial) -> void:
 	check(trial.apply_scenario(0, 21, false), "Preserve the teaching scenario")
 	check(not trial.apply_scenario(0, 200, false) and trial.registry.count() == 21,
 		"Small map rejects 200 without changing the active scenario")
-	check(trial.apply_scenario(2, 200, true), "Large castle admits 200 in two factions")
+	trial._map_picker.select(2)
+	trial._population.get_line_edit().text = "200"
+	trial._mixed.set_pressed_no_signal(true)
+	trial._apply_controls()
+	check(trial.layout.size == DrillMap.SIZES[2] and trial.registry.count() == 200,
+		"Start accepts the typed troop count and independently chosen map")
+	trial._map_picker.select(0)
+	trial._apply_controls()
+	check(trial.layout.size == DrillMap.SIZES[2] and trial.registry.count() == 200,
+		"Changing the map does not silently lower the count or replace the active drill")
 	var castle := trial.layout
 	var nav := trial.navigation
 	var deployed := [0, 0]

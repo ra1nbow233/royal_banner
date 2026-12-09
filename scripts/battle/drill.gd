@@ -267,6 +267,7 @@ func _overview_zoom() -> float:
 
 
 func _apply_controls() -> void:
+	_population.apply()
 	apply_scenario(_map_picker.selected, int(_population.value), _mixed.button_pressed)
 	_population.get_line_edit().release_focus()
 
