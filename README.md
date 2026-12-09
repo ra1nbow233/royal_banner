@@ -17,9 +17,21 @@
 
 ## 状态说明
 
-**正式规则**是已经确定的玩法范围；**初始参数**是策划方提出的首轮测试值，不代表已经平衡。工程结构、关卡兵力、价格、经验阈值等为实施建议，可依据测试有记录地调整。当前仅交付策划文档，未包含游戏源码、素材或可执行文件，亦未做真实性能测试。
+**正式规则**是已经确定的玩法范围；**初始参数**是策划方提出的首轮测试值，不代表已经平衡。工程结构、关卡兵力、价格、经验阈值等为实施建议，可依据测试有记录地调整。当前阶段及已验证结果见 [PROGRESS.md](PROGRESS.md)。
 
-将整个目录内容放入新建游戏仓库根目录，使用 START_CODEX.md 启动。先完成单关完整试玩闭环，再制作其他战役内容。
+当前提供 V0.1「边境试炼」地图与指挥练习。
 
 ## 开发与试玩方式
 源码由云端 Codex 开发，GitHub 私有仓库作为事实来源。自 V0.1 起，每个里程碑提供 Windows x64 可试玩 ZIP，通过 GitHub Actions 构建；详见 [云端交付规范](docs/CLOUD_DELIVERY.md)。用户无需本地安装 Godot，下载解压后试玩。
+
+## 云端复现
+
+在 Linux x86_64 环境使用 Bash、curl、unzip、zip、file 和 coreutils。在允许访问 GitHub 官方发行文件的设置阶段或 CI 执行：
+
+```bash
+./tools/setup-godot.sh
+./tools/verify.sh
+./tools/package-windows.sh
+```
+
+使用 `.tools/godot --path .` 启动开发版。构建 ZIP 和验证日志写入 `build/`。Windows 玩家见[试玩说明](docs/PLAYTEST_V0.1.md)。
