@@ -6,15 +6,13 @@ const STEPS := [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]
 
 var _grid := AStarGrid2D.new()
 var _pending: Dictionary[int, Vector2i] = {}
-var blocked: Dictionary[Vector2i, String] = {}
 
 
 func _init(layout: DrillMap) -> void:
 	_grid.region = Rect2i(Vector2i.ZERO, layout.size)
 	_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_NEVER
 	_grid.update()
-	blocked = layout.blocked
-	for cell in blocked:
+	for cell in layout.blocked:
 		_grid.set_point_solid(cell)
 
 

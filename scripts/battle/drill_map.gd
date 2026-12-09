@@ -9,6 +9,7 @@ const SIZES := [Vector2i(36, 30), Vector2i(60, 48), Vector2i(96, 76), Vector2i(1
 var title: String
 var size: Vector2i
 var blocked: Dictionary[Vector2i, String] = {}
+var trees: Array[Vector2i] = []
 var surfaces: Dictionary[Vector2i, String] = {}
 var gates: Array[Rect2i] = []
 var bridges: Array[Rect2i] = []
@@ -31,6 +32,7 @@ func _init(index: int = 0) -> void:
 		_border()
 	else:
 		_fort()
+	trees = trees.filter(func(cell: Vector2i) -> bool: return not blocked.has(cell))
 	spawn_slots = _spaced_slots(garrison)
 	spawn_slots.append_array(_spaced_slots(maneuver))
 	enemy_slots = _spaced_slots(muster)
@@ -53,7 +55,7 @@ func _border() -> void:
 	_water(Rect2i(27, 0, 1, size.y))
 	for cell in [Vector2i(4, 9), Vector2i(5, 9), Vector2i(5, 10), Vector2i(31, 14),
 			Vector2i(32, 15), Vector2i(31, 15), Vector2i(23, 24), Vector2i(24, 25)]:
-		blocked[cell] = "tree"
+		trees.append(cell)
 	prince_cell = Vector2i(15, 13)
 
 
@@ -93,7 +95,7 @@ func _fort() -> void:
 	_wall(keep, "stone" if x >= 96 else "wall")
 	_water(Rect2i(river_x, 0, 3, y))
 
-	# Wooded flanks and rocky outcrops separate approaches without sealing routes.
+	# Tree cover is scenery. Only rocky outcrops restrict movement on the flanks.
 	_grove(Rect2i(2, 3, keep.position.x - 4, lane_y - 5))
 	_grove(Rect2i(2, lane_y + 9, keep.position.x - 4, y - lane_y - 11))
 	_grove(Rect2i(east + 2, 4, river_x - east - 3, bridge_y - 7))
@@ -159,7 +161,7 @@ func _grove(rect: Rect2i) -> void:
 	for y in range(rect.position.y, rect.end.y):
 		for x in range(rect.position.x, rect.end.x):
 			if (x * 11 + y * 7 + x * y) % 7 < 2:
-				blocked[Vector2i(x, y)] = "tree"
+				trees.append(Vector2i(x, y))
 
 
 func _spaced_slots(rect: Rect2i) -> Array[Vector2i]:

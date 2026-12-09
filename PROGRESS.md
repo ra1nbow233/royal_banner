@@ -33,3 +33,9 @@ Windows 人工试玩反馈显示原边境地图容纳 200 人时过密。边境�
 Linux Xvfb / Mesa llvmpipe 图形实测。通过 `.tools/godot --path . --audio-driver Dummy --resolution 1366x768 --script res://scripts/tests/visual_map_scale.gd` 运行，并以 1920×1080 重复。大型双阵营开场截图已检查；超大型全图视角测量 200 人移动的 180 帧。1366×768 平均 20.5 FPS、P95 帧时 112.6 ms，1920×1080 平均 20.8 FPS、P95 帧时 71.2 ms；两次采样结束时寻路队列均为零。软件渲染帧率未达 60 FPS 目标，Windows 硬件渲染表现待测。全图使用批量绘制的阵营标记，放大后显示原有人物模型。
 
 V0.1.1 Windows 试玩包对应提交 `c45daf302cef098e3c7d76552f001d1cf2dcb28e`。GitHub Actions 已通过 43 项检查、Windows x64 导出和 PCK 启动验证。[构建记录](https://github.com/ra1nbow233/royal_banner/actions/runs/48280022857) · [试玩包](https://github.com/ra1nbow233/royal_banner/actions/runs/48280022857/artifacts/16270044054) · [构建日志](https://github.com/ra1nbow233/royal_banner/actions/runs/48280022857/artifacts/16272115167)
+
+## V0.1.2 · 林地通行
+
+根据 V0.1.1 Windows 试玩反馈，树木从地面导航障碍中移出，并继续绘制在原位置。单人和群体命令均可指定林内带树的格子。城墙、河水、岩地和仓房保留阻挡，桥梁仍可通过。
+
+Godot 4.6.1 下共 48 项自动检查通过，新增覆盖四图树格通行、既有障碍、穿过连续树格的直行路线，以及 21 人队伍进入树林后分开到位。Windows 复验待确认。[试玩说明](docs/PLAYTEST_V0.1.2.md)

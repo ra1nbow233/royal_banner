@@ -105,8 +105,9 @@ func _run() -> void:
 		"All 21 units reach distinct destinations")
 
 	_test_map_scale(trial)
+	_test_forest_movement(trial)
 
-	print("V0.1.1: %d/%d passed" % [checks - failures, checks])
+	print("V%s: %d/%d passed" % [ProjectSettings.get_setting("application/config/version"), checks - failures, checks])
 	quit(1 if failures else 0)
 
 
@@ -228,6 +229,41 @@ func _test_map_scale(trial: Trial) -> void:
 	root.push_input(overview, true)
 	check(trial.camera.position.is_equal_approx(Trial.project_ground(trial.prince.ground)),
 		"Camera returns from overview to command scale and follows the prince")
+
+
+func _test_forest_movement(trial: Trial) -> void:
+	var trees_walkable := true
+	var obstacles_solid := true
+	for index in range(DrillMap.SIZES.size()):
+		var map := DrillMap.new(index)
+		var nav := NavigationService.new(map)
+		trees_walkable = trees_walkable and not map.trees.is_empty()
+		for cell in map.trees:
+			trees_walkable = trees_walkable and nav.is_walkable(cell)
+		for cell in map.blocked:
+			obstacles_solid = obstacles_solid and not nav.is_walkable(cell)
+	check(trees_walkable, "Every tree cell on all four maps is walkable")
+	check(obstacles_solid, "Walls, water, rocks and stores still block movement")
+	var border := DrillMap.new(0)
+	var path := NavigationService.new(border).find_path(Vector2i(3, 9), Vector2i(6, 9))
+	check(path.size() == 4 and path.has(Vector2i(4, 9)) and path.has(Vector2i(5, 9)),
+		"Teaching-map path crosses trees without detouring")
+
+	trial.apply_scenario(2, 21, false)
+	var target := Vector2i(13, 9)
+	for person in trial.registry.all():
+		trial.selected[person.id] = true
+	check(trial.layout.trees.has(target) and trial.issue_move(target),
+		"Group move accepts a destination with a tree inside the forest")
+	for tick in range(1200):
+		trial.simulate(1.0 / 30)
+	var occupied := {}
+	var finished := true
+	for person in trial.registry.all():
+		occupied[Vector2i(person.ground)] = true
+		finished = finished and person.waypoint == person.path.size()
+	check(finished and occupied.size() == 21 and occupied.has(target),
+		"Entire group arrives with individual positions including the forest target")
 
 
 func send_mouse(button: MouseButton, down: bool, point: Vector2) -> void:
