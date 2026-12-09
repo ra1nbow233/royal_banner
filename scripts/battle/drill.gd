@@ -12,6 +12,7 @@ var navigation: NavigationService
 var ground_layer := MeshInstance2D.new()
 var map_bounds: Rect2
 var overview_layer := MeshInstance2D.new()
+var overview_people := MultiMeshInstance2D.new()
 var registry := UnitRegistry.new()
 var selected: Dictionary[int, bool] = {}
 var camera := Camera2D.new()
@@ -36,6 +37,9 @@ func _ready() -> void:
 	add_child(overview_layer)
 	overview_layer.z_index = -1
 	overview_layer.hide()
+	add_child(overview_people)
+	overview_people.hide()
+	overview_people.multimesh = _make_overview_people()
 	add_child(camera)
 	_make_hud()
 	apply_scenario(0, 21, false)
@@ -95,6 +99,7 @@ func apply_scenario(index: int, count: int, mixed: bool) -> bool:
 	ground_layer.mesh = _terrain_mesh()
 	overview_layer.mesh = _overview_mesh()
 	overview_layer.hide()
+	overview_people.hide()
 	queue_redraw()
 	_map_picker.select(index)
 	_population.set_value_no_signal(count)
@@ -123,6 +128,7 @@ func _physics_process(delta: float) -> void:
 	while _clock >= FIXED_STEP:
 		_clock -= FIXED_STEP
 		simulate(FIXED_STEP)
+	_update_overview()
 	queue_redraw()
 
 
@@ -439,13 +445,50 @@ func _append_face(vertices: PackedVector2Array, colors: PackedColorArray,
 		colors.append(color)
 
 
+func _make_overview_people() -> MultiMesh:
+	var vertices := PackedVector2Array()
+	var colors := PackedColorArray()
+	_append_face(vertices, colors, PackedVector2Array([Vector2(-10, -38), Vector2(10, -38),
+		Vector2(8, -1), Vector2(-8, -1)]), Color.WHITE)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var instances := MultiMesh.new()
+	instances.transform_format = MultiMesh.TRANSFORM_2D
+	instances.use_colors = true
+	instances.mesh = mesh
+	instances.instance_count = UnitRegistry.LIMIT
+	instances.visible_instance_count = 0
+	return instances
+
+
+func _update_overview() -> void:
+	var show_overview := camera.zoom.x < 0.45
+	overview_layer.visible = show_overview
+	overview_people.visible = show_overview
+	if not show_overview:
+		return
+	var people := registry.all()
+	var instances := overview_people.multimesh
+	for i in range(people.size()):
+		var person := people[i]
+		instances.set_instance_transform_2d(i, Transform2D(0.0, project_ground(person.ground)))
+		var color := Color("#d97069") if person.faction == "player" else Color("#78abc9")
+		if selected.has(person.id) or person.role == "prince":
+			color = GOLD
+		instances.set_instance_color(i, color)
+	instances.visible_instance_count = people.size()
+
+
 func _draw() -> void:
 	if layout == null:
 		return
 	var ordered: Array[Dictionary] = []
 	var visible := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
 	visible = visible.grow(95)
-	overview_layer.visible = camera.zoom.x < 0.45
 	if not overview_layer.visible:
 		for cell in navigation.blocked:
 			var kind := navigation.blocked[cell]
@@ -456,10 +499,11 @@ func _draw() -> void:
 		var outline := _diamond(project_ground(Vector2(marker)))
 		outline.append(outline[0])
 		draw_polyline(outline, GOLD, 2, true)
-	for person in registry.all():
-		var point := project_ground(person.ground)
-		if visible.has_point(point):
-			ordered.append({"point": point, "kind": "person", "person": person})
+	if not overview_people.visible:
+		for person in registry.all():
+			var point := project_ground(person.ground)
+			if visible.has_point(point):
+				ordered.append({"point": point, "kind": "person", "person": person})
 	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.point.y < b.point.y)
 	for item in ordered:
 		var point: Vector2 = item.point
