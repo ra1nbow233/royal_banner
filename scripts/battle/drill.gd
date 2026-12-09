@@ -3,38 +3,106 @@ extends Node2D
 const TILE := Vector2(64, 32)
 const FIXED_STEP := 1.0 / 30.0
 const DRAG_THRESHOLD := 7.0
-const CAPTION := "左键单选／拖动框选 · Shift 追加 · 右键移动 · WASD 平移 · 滚轮缩放 · F 定位王子"
+const CAPTION := "左键单选／拖动框选 · Shift 追加 · 右键移动 · WASD 平移 · 滚轮缩放 · F 定位王子 · M 全图"
 const PALETTE := [Color("#637255"), Color("#69785a"), Color("#6e7a5c"), Color("#647557")]
 const GOLD := Color("#f1d38c")
 
-var navigation := NavigationService.new()
+var layout: DrillMap
+var navigation: NavigationService
+var ground_layer := MeshInstance2D.new()
+var map_bounds: Rect2
+var overview_layer := MeshInstance2D.new()
 var registry := UnitRegistry.new()
 var selected: Dictionary[int, bool] = {}
 var camera := Camera2D.new()
 var prince: DrillPerson
-var stress_ids: Array[int] = []
 var message := "选择部队，穿过南门或从木墙外侧绕行。"
 var marker := Vector2i(-1, -1)
 var _drag_start := Vector2.ZERO
 var _dragging := false
 var _clock := 0.0
+var _title: Label
 var _summary: Label
+var _map_picker: OptionButton
+var _population: SpinBox
+var _mixed: CheckButton
 var _feedback: Label
 var _overlay: ColorRect
 
 
 func _ready() -> void:
+	add_child(ground_layer)
+	ground_layer.z_index = -2
+	add_child(overview_layer)
+	overview_layer.z_index = -1
+	overview_layer.hide()
 	add_child(camera)
-	camera.zoom = Vector2.ONE * 0.92
-	for rect in [Rect2i(10, 9, 4, 3), Rect2i(16, 9, 4, 2)]:
-		var role := "spear" if rect.position.x == 10 else "archer"
-		for y in range(rect.position.y, rect.end.y):
-			for x in range(rect.position.x, rect.end.x):
-				registry.spawn("player", role, Vector2i(x, y))
-	prince = registry.spawn("player", "prince", Vector2i(15, 13))
-	camera.position = project_ground(Vector2(16, 14))
 	_make_hud()
+	apply_scenario(0, 21, false)
+
+
+func apply_scenario(index: int, count: int, mixed: bool) -> bool:
+	if index < 0 or index >= DrillMap.SIZES.size() or count < 21:
+		return false
+	var candidate := DrillMap.new(index)
+	if count > candidate.capacity:
+		message = "地图建议上限为 %d 人。请减少人数或选择更大的地图。" % candidate.capacity
+		_refresh_hud()
+		return false
+	var enemy_count := count / 2 if mixed else 0
+	var army_count := count - enemy_count
+	if mixed and (index == 0 or army_count < 21 or enemy_count > candidate.enemy_slots.size()):
+		message = "双阵营演练需中型以上地图及至少 41 人。"
+		_refresh_hud()
+		return false
+
+	layout = candidate
+	navigation = NavigationService.new(layout)
+	registry = UnitRegistry.new()
+	selected.clear()
+	_dragging = false
+	_overlay.hide()
+	marker = Vector2i(-1, -1)
+	_clock = 0.0
+	var occupied := {}
+	prince = registry.spawn("player", "prince", layout.prince_cell)
+	occupied[layout.prince_cell] = true
+	if index == 0:
+		for rect in [Rect2i(10, 9, 4, 3), Rect2i(16, 9, 4, 2)]:
+			var role := "spear" if rect.position.x == 10 else "archer"
+			for y in range(rect.position.y, rect.end.y):
+				for x in range(rect.position.x, rect.end.x):
+					var cell := Vector2i(x, y)
+					occupied[cell] = true
+					registry.spawn("player", role, cell)
+	var friendly := registry.count()
+	for cell in layout.spawn_slots:
+		if friendly >= army_count:
+			break
+		if not occupied.has(cell) and (index != 0 or layout.maneuver.has_point(cell)):
+			var role := "archer" if friendly >= 13 and friendly < 21 else "spear"
+			registry.spawn("player", role, cell)
+			friendly += 1
+	for i in range(enemy_count):
+		registry.spawn("enemy", "spear", layout.enemy_slots[i])
+
+	var far := Vector2(layout.size - Vector2i.ONE)
+	map_bounds = Rect2(Vector2(-far.y * TILE.x / 2 - 32, -60),
+		Vector2((far.x + far.y) * TILE.x / 2 + 64, (far.x + far.y) * TILE.y / 2 + 76))
+	camera.zoom = Vector2.ONE * 0.92
+	camera.position = project_ground(Vector2(16, 14) if index == 0 else Vector2(layout.prince_cell))
+	camera.force_update_scroll()
+	ground_layer.mesh = _terrain_mesh()
+	overview_layer.mesh = _overview_mesh()
+	overview_layer.hide()
+	queue_redraw()
+	_map_picker.select(index)
+	_population.set_value_no_signal(count)
+	_mixed.set_pressed_no_signal(mixed)
+	message = "我军 %d 人 · 敌军 %d 人。按 M 查看全图。" % [friendly, enemy_count]
+	_title.text = "王旗归来  /  " + layout.title
 	_refresh_hud()
+	return true
 
 
 static func project_ground(cell: Vector2) -> Vector2:
@@ -69,7 +137,7 @@ func simulate(delta: float) -> void:
 
 
 func _limit_camera() -> void:
-	camera.position = camera.position.clamp(Vector2(-900, -30), Vector2(1090, 1050))
+	camera.position = camera.position.clamp(map_bounds.position, map_bounds.end)
 
 
 func _notification(what: int) -> void:
@@ -92,8 +160,14 @@ func _input(event: InputEvent) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F:
-		camera.position = project_ground(prince.ground)
+	if event is InputEventKey and event.pressed and not event.echo:
+		match event.physical_keycode:
+			KEY_F:
+				camera.zoom = Vector2.ONE * 0.92
+				camera.position = project_ground(prince.ground)
+			KEY_M:
+				camera.zoom = Vector2.ONE * _overview_zoom()
+				camera.position = map_bounds.get_center()
 	if not event is InputEventMouseButton or not event.pressed:
 		return
 	match event.button_index:
@@ -106,7 +180,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN:
 			var before: Vector2 = get_global_transform_with_canvas().affine_inverse() * event.position
 			var factor := 1.16 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.16
-			camera.zoom = Vector2.ONE * clampf(camera.zoom.x * factor, 0.62, 1.7)
+			camera.zoom = Vector2.ONE * clampf(camera.zoom.x * factor, _overview_zoom(), 1.7)
 			camera.force_update_scroll()
 			var after: Vector2 = get_global_transform_with_canvas().affine_inverse() * event.position
 			camera.position += before - after
@@ -149,7 +223,18 @@ func issue_move(anchor: Vector2i) -> bool:
 		message = "目标受阻，请选择道路或空地。"
 		_refresh_hud()
 		return false
-	var slots := navigation.formation(anchor, selected.size())
+	var reserved := {}
+	for person in registry.all():
+		if not selected.has(person.id):
+			var cell := Vector2i(person.ground.round())
+			var last: Vector2i = cell if person.path.is_empty() else person.path.back()
+			reserved[cell] = true
+			reserved[navigation.pending_destination(person.id, last)] = true
+	var slots := navigation.formation(anchor, selected.size(), reserved)
+	if slots.size() != selected.size():
+		message = "目标附近没有足够的站位。"
+		_refresh_hud()
+		return false
 	# Closest units take the closest remaining slots, reducing crossed routes.
 	var ids := selected.keys()
 	var index := 0
@@ -170,30 +255,14 @@ func issue_move(anchor: Vector2i) -> bool:
 	return true
 
 
-func _toggle_stress() -> void:
-	if not stress_ids.is_empty():
-		for id in stress_ids:
-			navigation.cancel(id)
-			selected.erase(id)
-			registry.remove(id)
-		stress_ids.clear()
-		message = "已清除压力测试人物。"
-	else:
-		var cells := navigation.formation(Vector2i(14, 23), UnitRegistry.LIMIT)
-		var occupied := {}
-		for person in registry.all():
-			occupied[Vector2i(person.ground.round())] = true
-		for cell in cells:
-			if occupied.has(cell):
-				continue
-			var person := registry.spawn("player", "spear", cell)
-			if person == null:
-				break
-			stress_ids.append(person.id)
-		var excess := registry.spawn("enemy", "spear", Vector2i(0, 0))
-		assert(excess == null)
-		message = "已填满 200 人 · 第 201 人生成已拒绝。"
-	_refresh_hud()
+func _overview_zoom() -> float:
+	var available := get_viewport_rect().size - Vector2(48, 225)
+	return clampf(minf(available.x / map_bounds.size.x, available.y / map_bounds.size.y), 0.08, 0.92)
+
+
+func _apply_controls() -> void:
+	apply_scenario(_map_picker.selected, int(_population.value), _mixed.button_pressed)
+	_population.get_line_edit().release_focus()
 
 
 func _make_hud() -> void:
@@ -214,13 +283,49 @@ func _make_hud() -> void:
 	header.add_theme_stylebox_override("panel", _panel())
 	var stack := VBoxContainer.new()
 	header.add_child(stack)
-	var title := Label.new()
-	title.text = "王旗归来  /  边境试炼"
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", GOLD)
-	stack.add_child(title)
+	_title = Label.new()
+	_title.add_theme_font_size_override("font_size", 28)
+	_title.add_theme_color_override("font_color", GOLD)
+	stack.add_child(_title)
 	_summary = Label.new()
 	stack.add_child(_summary)
+
+	var settings := PanelContainer.new()
+	screen.add_child(settings)
+	settings.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	settings.offset_left = -485
+	settings.offset_right = -24
+	settings.offset_top = 22
+	settings.add_theme_stylebox_override("panel", _panel())
+	var options := HBoxContainer.new()
+	options.add_theme_constant_override("separation", 8)
+	settings.add_child(options)
+	_map_picker = OptionButton.new()
+	_map_picker.focus_mode = Control.FOCUS_NONE
+	for name in ["小型", "中型", "大型", "超大型"]:
+		_map_picker.add_item(name)
+	options.add_child(_map_picker)
+	_population = SpinBox.new()
+	_population.min_value = 21
+	_population.max_value = UnitRegistry.LIMIT
+	_population.value = 21
+	_population.suffix = "人"
+	_population.custom_minimum_size.x = 102
+	options.add_child(_population)
+	_mixed = CheckButton.new()
+	_mixed.focus_mode = Control.FOCUS_NONE
+	_mixed.text = "双阵营"
+	options.add_child(_mixed)
+	var apply := Button.new()
+	apply.focus_mode = Control.FOCUS_NONE
+	apply.text = "开始演练"
+	apply.pressed.connect(_apply_controls)
+	options.add_child(apply)
+	_population.get_line_edit().text_submitted.connect(func(_text: String) -> void: _apply_controls.call_deferred())
+	_map_picker.item_selected.connect(func(index: int) -> void:
+		var candidate := DrillMap.new(index)
+		message = "%s · 建议上限 %d 人。选择人数后开始演练。" % [candidate.title, candidate.capacity]
+		_refresh_hud())
 
 	var footer := PanelContainer.new()
 	screen.add_child(footer)
@@ -242,11 +347,6 @@ func _make_hud() -> void:
 	_feedback = Label.new()
 	_feedback.add_theme_color_override("font_color", GOLD)
 	instructions.add_child(_feedback)
-	var button := Button.new()
-	button.text = "切换 200 人测试"
-	button.focus_mode = Control.FOCUS_NONE
-	button.pressed.connect(_toggle_stress)
-	row.add_child(button)
 	_overlay = ColorRect.new()
 	_overlay.color = Color(0.9, 0.81, 0.47, 0.23)
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -264,45 +364,130 @@ func _panel() -> StyleBoxFlat:
 
 
 func _refresh_hud() -> void:
-	_summary.text = "V0.1 · 已选 %d · 在场 %d / %d" % [selected.size(), registry.count(), UnitRegistry.LIMIT]
+	_summary.text = "V0.1.1 · 已选 %d · 在场 %d / %d · %d × %d 格" % [selected.size(), registry.count(), layout.capacity, layout.size.x, layout.size.y]
 	_feedback.text = message
 
 
-func _draw() -> void:
-	for y in range(NavigationService.SIZE.y):
-		for x in range(NavigationService.SIZE.x):
+func _terrain_mesh() -> ArrayMesh:
+	var colors := {"water": Color("#416f74"), "bridge": Color("#af9470"),
+		"road": Color("#a38b63"), "yard": Color("#8a866a"), "garrison": Color("#788c71"),
+		"muster": Color("#997c60"), "supply": Color("#9b9069"), "exercise": Color("#718663"),
+		"grove": Color("#53684c")}
+	var vertices := PackedVector2Array()
+	var palette := PackedColorArray()
+	var triangles := PackedInt32Array()
+	for y in range(layout.size.y):
+		for x in range(layout.size.x):
 			var cell := Vector2i(x, y)
 			var color: Color = PALETTE[(x * 13 + y * 17 + x * y) % PALETTE.size()]
-			if x == 27 and navigation.blocked.has(cell):
-				color = Color("#3d686e") if y % 3 == 0 else Color("#416f74")
-			elif (x in [15, 16] and y >= 13 and y <= 21) or (y in [20, 21] and x >= 13):
-				color = Color("#a38b63")
-			if Rect2i(9, 7, 12, 10).has_point(cell) and color in PALETTE:
-				color = color.lerp(Color("#a39574"), 0.36)
-			var center := project_ground(Vector2(cell))
-			draw_colored_polygon(_diamond(center), color)
+			var surface: String = layout.surfaces.get(cell, "")
+			if layout.blocked.get(cell) == "water":
+				surface = "water"
+			if colors.has(surface):
+				color = color.lerp(colors[surface], 0.78)
+			var start := vertices.size()
+			vertices.append_array(_diamond(project_ground(Vector2(cell))))
+			for corner in range(4):
+				palette.append(color)
+			for corner in [0, 1, 2, 0, 2, 3]:
+				triangles.append(start + corner)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_COLOR] = palette
+	arrays[Mesh.ARRAY_INDEX] = triangles
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _overview_mesh() -> ArrayMesh:
+	var vertices := PackedVector2Array()
+	var colors := PackedColorArray()
+	var cells := layout.blocked.keys()
+	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.x + a.y < b.x + b.y)
+	var materials := {"stone": Color("#a8a697"), "wall": Color("#b09367"),
+		"rock": Color("#96978c"), "store": Color("#cbab83")}
+	for cell in cells:
+		var point := project_ground(Vector2(cell))
+		var kind := layout.blocked[cell]
+		if kind == "tree":
+			_append_face(vertices, colors, _diamond(point), Color("#42543e"))
+			_append_face(vertices, colors, PackedVector2Array([point - Vector2(0, 61),
+				point + Vector2(17, -19), point + Vector2(0, -12), point + Vector2(-17, -19)]),
+				Color("#4c654f"))
+		elif kind != "water":
+			var base := _diamond(point)
+			var top := _diamond(point - Vector2(0, 41))
+			var color: Color = materials[kind]
+			_append_face(vertices, colors, PackedVector2Array([base[0], base[3], top[3], top[0]]), color.darkened(0.43))
+			_append_face(vertices, colors, PackedVector2Array([base[3], base[2], top[2], top[3]]), color.darkened(0.25))
+			_append_face(vertices, colors, top, color)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	arrays[Mesh.ARRAY_COLOR] = colors
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+
+func _append_face(vertices: PackedVector2Array, colors: PackedColorArray,
+		face: PackedVector2Array, color: Color) -> void:
+	for index in [0, 1, 2, 0, 2, 3]:
+		vertices.append(face[index])
+		colors.append(color)
+
+
+func _draw() -> void:
+	if layout == null:
+		return
+	var ordered: Array[Dictionary] = []
+	var visible := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
+	visible = visible.grow(95)
+	overview_layer.visible = camera.zoom.x < 0.45
+	if not overview_layer.visible:
+		for cell in navigation.blocked:
+			var kind := navigation.blocked[cell]
+			var point := project_ground(Vector2(cell))
+			if kind != "water" and visible.has_point(point):
+				ordered.append({"point": point, "kind": kind})
 	if marker.x >= 0:
 		var outline := _diamond(project_ground(Vector2(marker)))
 		outline.append(outline[0])
 		draw_polyline(outline, GOLD, 2, true)
-	var ordered: Array[Dictionary] = []
-	for cell in navigation.blocked:
-		var kind := navigation.blocked[cell]
-		if kind != "water":
-			var point := project_ground(Vector2(cell))
-			ordered.append({"point": point, "kind": kind})
 	for person in registry.all():
-		ordered.append({"point": project_ground(person.ground), "kind": "person", "person": person})
+		var point := project_ground(person.ground)
+		if visible.has_point(point):
+			ordered.append({"point": point, "kind": "person", "person": person})
 	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.point.y < b.point.y)
 	for item in ordered:
 		var point: Vector2 = item.point
 		match item.kind:
 			"wall":
-				_draw_wall(point)
+				_draw_wall(point, Color("#786047"))
+			"stone":
+				_draw_wall(point, Color("#79776b"))
+			"rock":
+				_draw_wall(point, Color("#696b60"))
+			"store":
+				_draw_wall(point, Color("#9d7453"))
 			"tree":
 				_draw_tree(point)
 			"person":
 				_draw_person(point, item.person)
+
+
+	for cell in layout.labels:
+		var point := project_ground(Vector2(cell))
+		if visible.has_point(point):
+			var font := preload("res://assets/drill_font.otf")
+			var label: String = layout.labels[cell]
+			var font_size := roundi(19.0 / camera.zoom.x)
+			var width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+			var origin := point - Vector2(0, 6.0 / camera.zoom.x)
+			draw_rect(Rect2(origin - Vector2(5, font_size), Vector2(width + 10, font_size + 5)), Color("#1d2925e8"))
+			draw_string(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, GOLD)
 
 
 func _diamond(center: Vector2) -> PackedVector2Array:
@@ -310,12 +495,12 @@ func _diamond(center: Vector2) -> PackedVector2Array:
 		center + Vector2(32, 0), center + Vector2(0, 16)])
 
 
-func _draw_wall(point: Vector2) -> void:
+func _draw_wall(point: Vector2, color: Color) -> void:
 	var base := _diamond(point)
 	var top := _diamond(point - Vector2(0, 41))
-	draw_colored_polygon(PackedVector2Array([base[0], base[3], top[3], top[0]]), Color("#5a4636"))
-	draw_colored_polygon(PackedVector2Array([base[3], base[2], top[2], top[3]]), Color("#786047"))
-	draw_colored_polygon(top, Color("#b09367"))
+	draw_colored_polygon(PackedVector2Array([base[0], base[3], top[3], top[0]]), color.darkened(0.23))
+	draw_colored_polygon(PackedVector2Array([base[3], base[2], top[2], top[3]]), color)
+	draw_colored_polygon(top, color.lightened(0.33))
 	for i in range(1, 5):
 		var a := base[0].lerp(base[3], i / 5.0)
 		var b := base[3].lerp(base[2], i / 5.0)
@@ -346,6 +531,8 @@ func _draw_person(point: Vector2, person: DrillPerson) -> void:
 		coat = Color("#d74856")
 	draw_line(point + Vector2(-4, -1), point + Vector2(-5, -16), Color("#292d2c"), 4)
 	draw_line(point + Vector2(4, -1), point + Vector2(5, -16), Color("#292d2c"), 4)
+	if person.faction == "enemy":
+		coat = Color("#527c9d")
 	draw_colored_polygon(PackedVector2Array([point + Vector2(-8, -29), point + Vector2(8, -29),
 		point + Vector2(7, -12), point + Vector2(-7, -12)]), coat)
 	draw_circle(point + Vector2(0, -33), 6, Color("#c0c6bb"), true, -1, true)

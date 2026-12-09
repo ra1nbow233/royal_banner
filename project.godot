@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="Royal Banner"
-config/version="0.1"
+config/version="0.1.1"
 boot_splash/show_image=false
 run/main_scene="res://scenes/border_trial.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")

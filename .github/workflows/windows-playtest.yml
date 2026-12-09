@@ -22,20 +22,24 @@ jobs:
           persist-credentials: false
       - name: Install verified Godot and export template
         run: ./tools/setup-godot.sh
-      - name: Import, start and test V0.1
+      - name: Import, start and test playtest
         run: ./tools/verify.sh
       - name: Export and verify ZIP
-        run: ./tools/package-windows.sh
+        id: package
+        run: |
+          ./tools/package-windows.sh
+          version="$(sed -n 's/^config\/version="\([0-9.]\+\)"$/\1/p' project.godot)"
+          echo "name=RoyalBanner-v$version-Windows-x64" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: RoyalBanner-v0.1-Windows-x64
-          path: build/RoyalBanner-v0.1-Windows-x64.zip
+          name: ${{ steps.package.outputs.name }}
+          path: build/${{ steps.package.outputs.name }}.zip
           if-no-files-found: error
           retention-days: 30
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
-          name: V0.1-build-logs
+          name: playtest-build-logs
           path: build/logs/
           if-no-files-found: ignore
           retention-days: 30

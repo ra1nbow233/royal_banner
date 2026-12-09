@@ -104,25 +104,121 @@ func _run() -> void:
 	check(nav.pending_count() == 0 and settled and occupied.size() == 21,
 		"All 21 units reach distinct destinations")
 
-	trial._toggle_stress()
-	check(trial.registry.count() == 200, "Playable stress toggle adds exactly 179 units")
+	_test_map_scale(trial)
+
+	print("V0.1.1: %d/%d passed" % [checks - failures, checks])
+	quit(1 if failures else 0)
+
+
+func _test_map_scale(trial: Trial) -> void:
+	var previous_capacity := 0
+	for index in range(4):
+		var layout := DrillMap.new(index)
+		var sized: bool = layout.size == DrillMap.SIZES[index]
+		var walkable := NavigationService.new(layout)
+		var open_cells := walkable.formation(layout.prince_cell, layout.capacity)
+		check(sized and open_cells.size() == layout.capacity and layout.capacity >= previous_capacity,
+			"Map %d area-derived capacity %d" % [index, layout.capacity])
+		previous_capacity = layout.capacity
+		var valid := trial.apply_scenario(index, layout.capacity, false)
+		var occupied := {}
+		var has_clearance := true
+		for person in trial.registry.all():
+			var cell := Vector2i(person.ground)
+			for other: Vector2i in occupied:
+				if index > 0 and other.distance_squared_to(cell) < 4:
+					has_clearance = false
+			occupied[cell] = true
+			valid = valid and walkable.is_walkable(cell)
+		check(valid and occupied.size() == layout.capacity and has_clearance,
+			"Map %d fits its maximum population at unique deployment cells" % index)
+
+	check(trial.apply_scenario(0, 21, false), "Preserve the teaching scenario")
+	check(not trial.apply_scenario(0, 200, false) and trial.registry.count() == 21,
+		"Small map rejects 200 without changing the active scenario")
+	check(trial.apply_scenario(2, 200, true), "Large castle admits 200 in two factions")
+	var castle := trial.layout
+	var nav := trial.navigation
+	var deployed := [0, 0]
+	for person in trial.registry.all():
+		if person.faction == "player" and castle.garrison.has_point(Vector2i(person.ground)):
+			deployed[0] += 1
+		if person.faction == "enemy" and castle.muster.has_point(Vector2i(person.ground)):
+			deployed[1] += 1
+	check(deployed == [100, 100], "100 garrison and 100 enemy muster cells")
+	check(castle.gates.size() == 4 and castle.bridges.size() == 2 and castle.logistics.get_area() > 150,
+		"Castle has reserve logistics, four entrances and alternate crossings")
+	check(not nav.find_path(castle.prince_cell, castle.logistics.get_center()).is_empty(),
+		"Logistics reserve is accessible from garrison")
+	var far := Vector2i(castle.size.x - 3, castle.size.y - 4)
+	var long_path := nav.find_path(castle.prince_cell, far)
+	check(long_path.size() >= 80 and long_path.back() == far, "Long route reaches far bank")
+
+	# Seal other exits and one bridge in a test copy to force the narrow eastern route.
+	var narrow := DrillMap.new(2)
+	var gate := narrow.gates[1]
+	var bridge := narrow.bridges[0]
+	for exit in [narrow.gates[0], narrow.gates[2], narrow.gates[3], narrow.bridges[1]]:
+		for y in range(exit.position.y, exit.end.y):
+			for x in range(exit.position.x, exit.end.x):
+				narrow.blocked[Vector2i(x, y)] = "wall"
+	check(trial.apply_scenario(2, 200, false), "Large castle admits 200 controllable figures")
+	# The first 100 represent a garrison at the far side of the narrow exit.
+	trial.navigation = NavigationService.new(narrow)
+	var tested: Array[DrillPerson] = []
+	for person in trial.registry.all():
+		if castle.garrison.has_point(Vector2i(person.ground)) and tested.size() < 100:
+			trial.selected[person.id] = true
+			tested.append(person)
+	check(trial.issue_move(castle.muster.get_center()), "Issue 100-person cross-map order")
+	trial.simulate(1.0 / 30)
+	check(trial.navigation.pending_count() == 84, "Narrow route keeps the 16-path tick budget")
+	for tick in range(3300):
+		trial.simulate(1.0 / 30)
+	var endpoints := {}
+	var crossed := true
+	for person in tested:
+		var used_gate := false
+		var used_bridge := false
+		for cell in person.path:
+			used_gate = used_gate or gate.has_point(cell)
+			used_bridge = used_bridge or bridge.has_point(cell)
+		var stop := Vector2i(person.ground)
+		crossed = crossed and used_gate and used_bridge and person.waypoint == person.path.size()
+		for other: Vector2i in endpoints:
+			crossed = crossed and other.distance_squared_to(stop) >= 4
+		endpoints[stop] = true
+	check(crossed and endpoints.size() == 100 and trial.navigation.pending_count() == 0,
+		"100 figures cross narrow gate and bridge, finish with two-cell spacing")
+
+	trial.apply_scenario(3, 200, false)
 	for person in trial.registry.all():
 		trial.selected[person.id] = true
-	trial.issue_move(Vector2i(32, 23))
-	for tick in range(900):
+	var target := trial.layout.muster.get_center()
+	check(trial.issue_move(target), "XL map accepts a 200-person move across the river")
+	for tick in range(3600):
 		trial.simulate(1.0 / 30)
-	occupied.clear()
-	settled = true
+	endpoints.clear()
+	var positions_valid := true
 	for person in trial.registry.all():
-		occupied[person.ground] = true
-		settled = settled and person.waypoint == person.path.size()
-	check(settled and nav.pending_count() == 0 and occupied.size() == 200,
-		"200-unit movement drains queue and reaches distinct destinations")
-	trial._toggle_stress()
-	check(trial.registry.count() == 21 and trial.selected.size() == 21, "Stress cleanup preserves the roster")
-
-	print("V0.1: %d/%d passed" % [checks - failures, checks])
-	quit(1 if failures else 0)
+		endpoints[person.ground] = true
+		positions_valid = positions_valid and person.waypoint == person.path.size()
+	check(positions_valid and endpoints.size() == 200 and trial.navigation.pending_count() == 0,
+		"200 planned routes complete with distinct positions on the XL map")
+	var overview := InputEventKey.new()
+	overview.physical_keycode = KEY_M
+	overview.pressed = true
+	root.push_input(overview, true)
+	trial.camera.force_update_scroll()
+	var actual := trial.get_global_transform_with_canvas() * trial.map_bounds
+	check(root.get_visible_rect().encloses(actual), "XL overview frames the complete playable map")
+	trial.camera.position = trial.map_bounds.end + Vector2(500, 500)
+	trial._limit_camera()
+	check(trial.camera.position == trial.map_bounds.end, "Camera bounds track the XL terrain")
+	overview.physical_keycode = KEY_F
+	root.push_input(overview, true)
+	check(trial.camera.position.is_equal_approx(Trial.project_ground(trial.prince.ground)),
+		"Camera returns from overview to command scale and follows the prince")
 
 
 func send_mouse(button: MouseButton, down: bool, point: Vector2) -> void:
