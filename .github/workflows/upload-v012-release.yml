@@ -1,0 +1,26 @@
+name: Upload verified V0.1.2 Windows playtest
+on:
+  push:
+    branches: [release/v0.1.2-upload]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Download and verify the tested Windows ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48291399462 -R "$GITHUB_REPOSITORY" -n RoyalBanner-v0.1.2-Windows-x64 -D release
+          cd release
+          asset=RoyalBanner-v0.1.2-Windows-x64.zip
+          unzip -t "$asset"
+          unzip -p "$asset" VERSION.txt | grep -Fx 'Commit 23dbffdd3e1afd68ab63b7257d3be8d6f2a1ec64'
+          sha256sum "$asset" > SHA256SUMS.txt
+      - name: Upload verified assets to the V0.1.2 release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.1.2 -R "$GITHUB_REPOSITORY" release/RoyalBanner-v0.1.2-Windows-x64.zip release/SHA256SUMS.txt
