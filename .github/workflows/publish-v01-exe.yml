@@ -1,0 +1,37 @@
+name: Upload V0.1 standalone EXE
+on:
+  push:
+    branches: [codex/v0.1-release-exe]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e3684fda0bfc3d64f47ee9128f84acb91cc33eab
+          persist-credentials: false
+      - name: Verify and export the Windows EXE
+        run: |
+          ./tools/setup-godot.sh
+          ./tools/verify.sh
+          sed -i 's/binary_format\/embed_pck=false/binary_format\/embed_pck=true/' export_presets.cfg
+          export XDG_DATA_HOME="$PWD/build/xdg-data"
+          export XDG_CONFIG_HOME="$PWD/build/xdg-config"
+          export XDG_CACHE_HOME="$PWD/build/xdg-cache"
+          mkdir -p build/release
+          exe=build/release/RoyalBanner-v0.1-Windows-x64.exe
+          .tools/godot --headless --path . --export-release 'Windows x64' "$exe" 2>&1 | tee build/release-export.log
+          if grep -Eq '^(ERROR|SCRIPT ERROR):' build/release-export.log; then exit 1; fi
+          file "$exe" | grep -E 'PE32\+.*x86-64'
+          objdump -h "$exe" | grep -w pck
+          cp assets/godot-license.txt build/release/GODOT-LICENSE.txt
+          cp assets/godot-copyright.txt build/release/GODOT-COPYRIGHT.txt
+          cp assets/font-license.txt build/release/FONT-LICENSE.txt
+          (cd build/release && sha256sum RoyalBanner-v0.1-Windows-x64.exe > SHA256SUMS.txt)
+      - name: Upload attachments to the V0.1 release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v0.1.0 -R "$GITHUB_REPOSITORY" build/release/*.exe build/release/*.txt
