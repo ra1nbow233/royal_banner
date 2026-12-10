@@ -12,7 +12,12 @@ var navigation: NavigationService
 var ground_layer := MeshInstance2D.new()
 var map_bounds: Rect2
 var scenery: Dictionary[Vector2i, String] = {}
+var tree_layer := MeshInstance2D.new()
 var overview_layer := MeshInstance2D.new()
+var near_layer: Node2D
+var sprite_library := DrillSprites.new()
+var person_sprites: Dictionary[int, Sprite2D] = {}
+var selection_sprites: Dictionary[int, Sprite2D] = {}
 var overview_people := MultiMeshInstance2D.new()
 var registry := UnitRegistry.new()
 var selected: Dictionary[int, bool] = {}
@@ -34,7 +39,9 @@ var _overlay: ColorRect
 
 func _ready() -> void:
 	add_child(ground_layer)
-	ground_layer.z_index = -2
+	ground_layer.z_index = -3
+	add_child(tree_layer)
+	tree_layer.z_index = -2
 	add_child(overview_layer)
 	overview_layer.z_index = -1
 	overview_layer.hide()
@@ -101,7 +108,9 @@ func apply_scenario(index: int, count: int, mixed: bool) -> bool:
 	camera.position = project_ground(Vector2(16, 14) if index == 0 else Vector2(layout.prince_cell))
 	camera.force_update_scroll()
 	ground_layer.mesh = _terrain_mesh()
-	overview_layer.mesh = _overview_mesh()
+	tree_layer.mesh = _scenery_mesh(true)
+	overview_layer.mesh = _scenery_mesh(false)
+	_rebuild_near_layer()
 	overview_layer.hide()
 	overview_people.hide()
 	queue_redraw()
@@ -132,8 +141,7 @@ func _physics_process(delta: float) -> void:
 	while _clock >= FIXED_STEP:
 		_clock -= FIXED_STEP
 		simulate(FIXED_STEP)
-	_update_overview()
-	queue_redraw()
+	_update_visual_positions()
 
 
 func simulate(delta: float) -> void:
@@ -175,9 +183,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F:
 				camera.zoom = Vector2.ONE * 0.92
 				camera.position = project_ground(prince.ground)
+				queue_redraw()
 			KEY_M:
 				camera.zoom = Vector2.ONE * _overview_zoom()
 				camera.position = map_bounds.get_center()
+				queue_redraw()
 	if not event is InputEventMouseButton or not event.pressed:
 		return
 	match event.button_index:
@@ -195,6 +205,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			var after: Vector2 = get_global_transform_with_canvas().affine_inverse() * event.position
 			camera.position += before - after
 			_limit_camera()
+			queue_redraw()
 
 
 func select_at(start: Vector2, finish: Vector2, append: bool) -> void:
@@ -260,6 +271,7 @@ func issue_move(anchor: Vector2i) -> bool:
 		navigation.request(ids.pop_at(best), slot)
 		index += 1
 	marker = anchor
+	queue_redraw()
 	message = "已下达移动命令 · %d 人" % index
 	_refresh_hud()
 	return true
@@ -414,7 +426,7 @@ func _terrain_mesh() -> ArrayMesh:
 	return mesh
 
 
-func _overview_mesh() -> ArrayMesh:
+func _scenery_mesh(trees_only: bool) -> ArrayMesh:
 	var vertices := PackedVector2Array()
 	var colors := PackedColorArray()
 	var cells := scenery.keys()
@@ -424,12 +436,18 @@ func _overview_mesh() -> ArrayMesh:
 	for cell in cells:
 		var point := project_ground(Vector2(cell))
 		var kind := scenery[cell]
-		if kind == "tree":
+		if trees_only and kind == "tree":
 			_append_face(vertices, colors, _diamond(point), Color("#42543e"))
-			_append_face(vertices, colors, PackedVector2Array([point - Vector2(0, 61),
-				point + Vector2(17, -19), point + Vector2(0, -12), point + Vector2(-17, -19)]),
-				Color("#4c654f"))
-		elif kind != "water":
+			_append_face(vertices, colors, PackedVector2Array([point + Vector2(-2.5, 0),
+				point + Vector2(2.5, 0), point + Vector2(2.5, -28), point + Vector2(-2.5, -28)]),
+				Color("#65503a"))
+			for i in range(3):
+				var peak := point - Vector2(0, 43 + i * 10)
+				var width := 19.0 - i * 4
+				_append_face(vertices, colors, PackedVector2Array([peak, peak + Vector2(width, 23),
+					peak + Vector2(0, 28), peak + Vector2(-width, 23)]),
+					Color("#344d3a").lightened(i * 0.08))
+		elif not trees_only and kind not in ["water", "tree"]:
 			var base := _diamond(point)
 			var top := _diamond(point - Vector2(0, 41))
 			var color: Color = materials[kind]
@@ -472,13 +490,51 @@ func _make_overview_people() -> MultiMesh:
 	return instances
 
 
-func _update_overview() -> void:
+func _rebuild_near_layer() -> void:
+	if near_layer != null:
+		remove_child(near_layer)
+		near_layer.queue_free()
+	near_layer = Node2D.new()
+	near_layer.y_sort_enabled = true
+	near_layer.z_index = -1
+	add_child(near_layer)
+	person_sprites.clear()
+	selection_sprites.clear()
+	for cell in scenery:
+		var kind := scenery[cell]
+		if kind in ["water", "tree"]:
+			continue
+		var wall := Sprite2D.new()
+		wall.texture = sprite_library.wall(kind)
+		wall.offset = Vector2(0, -20)
+		wall.position = project_ground(Vector2(cell))
+		near_layer.add_child(wall)
+	for person in registry.all():
+		var sprite := Sprite2D.new()
+		sprite.texture = sprite_library.person(person.role, person.faction == "enemy")
+		sprite.offset = Vector2(0, -28)
+		sprite.position = project_ground(person.ground)
+		near_layer.add_child(sprite)
+		person_sprites[person.id] = sprite
+		var ring := Sprite2D.new()
+		ring.texture = sprite_library.selection()
+		ring.show_behind_parent = true
+		ring.hide()
+		sprite.add_child(ring)
+		selection_sprites[person.id] = ring
+
+
+func _update_visual_positions() -> void:
 	var show_overview := camera.zoom.x < 0.45
 	overview_layer.visible = show_overview
 	overview_people.visible = show_overview
-	if not show_overview:
-		return
+	near_layer.visible = not show_overview
 	var people := registry.all()
+	if not show_overview:
+		for person in people:
+			person_sprites[person.id].position = project_ground(person.ground)
+			selection_sprites[person.id].visible = selected.has(person.id)
+		return
 	var instances := overview_people.multimesh
 	for i in range(people.size()):
 		var person := people[i]
@@ -493,106 +549,21 @@ func _update_overview() -> void:
 func _draw() -> void:
 	if layout == null:
 		return
-	var ordered: Array[Dictionary] = []
-	var visible := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect()
-	visible = visible.grow(95)
-	if not overview_layer.visible:
-		for cell in scenery:
-			var kind := scenery[cell]
-			var point := project_ground(Vector2(cell))
-			if kind != "water" and visible.has_point(point):
-				ordered.append({"point": point, "kind": kind})
 	if marker.x >= 0:
 		var outline := _diamond(project_ground(Vector2(marker)))
 		outline.append(outline[0])
 		draw_polyline(outline, GOLD, 2, true)
-	if not overview_people.visible:
-		for person in registry.all():
-			var point := project_ground(person.ground)
-			if visible.has_point(point):
-				ordered.append({"point": point, "kind": "person", "person": person})
-	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.point.y < b.point.y)
-	for item in ordered:
-		var point: Vector2 = item.point
-		match item.kind:
-			"wall":
-				_draw_wall(point, Color("#786047"))
-			"stone":
-				_draw_wall(point, Color("#79776b"))
-			"rock":
-				_draw_wall(point, Color("#696b60"))
-			"store":
-				_draw_wall(point, Color("#9d7453"))
-			"tree":
-				_draw_tree(point)
-			"person":
-				_draw_person(point, item.person)
-
-
 	for cell in layout.labels:
 		var point := project_ground(Vector2(cell))
-		if visible.has_point(point):
-			var font := preload("res://assets/drill_font.otf")
-			var label: String = layout.labels[cell]
-			var font_size := roundi(19.0 / camera.zoom.x)
-			var width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-			var origin := point - Vector2(0, 6.0 / camera.zoom.x)
-			draw_rect(Rect2(origin - Vector2(5, font_size), Vector2(width + 10, font_size + 5)), Color("#1d2925e8"))
-			draw_string(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, GOLD)
+		var font := preload("res://assets/drill_font.otf")
+		var label: String = layout.labels[cell]
+		var font_size := roundi(19.0 / camera.zoom.x)
+		var width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		var origin := point - Vector2(0, 6.0 / camera.zoom.x)
+		draw_rect(Rect2(origin - Vector2(5, font_size), Vector2(width + 10, font_size + 5)), Color("#1d2925e8"))
+		draw_string(font, origin, label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, GOLD)
 
 
 func _diamond(center: Vector2) -> PackedVector2Array:
 	return PackedVector2Array([center + Vector2(-32, 0), center + Vector2(0, -16),
 		center + Vector2(32, 0), center + Vector2(0, 16)])
-
-
-func _draw_wall(point: Vector2, color: Color) -> void:
-	var base := _diamond(point)
-	var top := _diamond(point - Vector2(0, 41))
-	draw_colored_polygon(PackedVector2Array([base[0], base[3], top[3], top[0]]), color.darkened(0.23))
-	draw_colored_polygon(PackedVector2Array([base[3], base[2], top[2], top[3]]), color)
-	draw_colored_polygon(top, color.lightened(0.33))
-	for i in range(1, 5):
-		var a := base[0].lerp(base[3], i / 5.0)
-		var b := base[3].lerp(base[2], i / 5.0)
-		draw_line(a, a - Vector2(0, 41), Color("#49392c"), 1)
-		draw_line(b, b - Vector2(0, 41), Color("#554331"), 1)
-
-
-func _draw_tree(point: Vector2) -> void:
-	draw_colored_polygon(_diamond(point), Color("#42543e"))
-	draw_line(point, point - Vector2(0, 28), Color("#65503a"), 5)
-	for i in range(3):
-		var peak := point - Vector2(0, 43 + i * 10)
-		var width := 19.0 - i * 4
-		var tint := Color("#344d3a").lightened(i * 0.08)
-		draw_colored_polygon(PackedVector2Array([peak, peak + Vector2(width, 23),
-			peak + Vector2(0, 28), peak + Vector2(-width, 23)]), tint)
-
-
-func _draw_person(point: Vector2, person: DrillPerson) -> void:
-	draw_colored_polygon(PackedVector2Array([point + Vector2(-11, 0), point + Vector2(0, -5),
-		point + Vector2(11, 0), point + Vector2(0, 5)]), Color("#21312688"))
-	if selected.has(person.id):
-		draw_arc(point, 12, 0, TAU, 24, GOLD, 2, true)
-	var coat := Color("#b44b50")
-	if person.role == "archer":
-		coat = Color("#a18859")
-	elif person.role == "prince":
-		coat = Color("#d74856")
-	draw_line(point + Vector2(-4, -1), point + Vector2(-5, -16), Color("#292d2c"), 4)
-	draw_line(point + Vector2(4, -1), point + Vector2(5, -16), Color("#292d2c"), 4)
-	if person.faction == "enemy":
-		coat = Color("#527c9d")
-	draw_colored_polygon(PackedVector2Array([point + Vector2(-8, -29), point + Vector2(8, -29),
-		point + Vector2(7, -12), point + Vector2(-7, -12)]), coat)
-	draw_circle(point + Vector2(0, -33), 6, Color("#c0c6bb"), true, -1, true)
-	match person.role:
-		"spear":
-			draw_line(point + Vector2(9, -10), point + Vector2(13, -45), Color("#d9c9a2"), 2, true)
-		"archer":
-			draw_arc(point + Vector2(7, -23), 9, -PI / 2, PI / 2, 12, Color("#ead9ae"), 2, true)
-		"prince":
-			draw_line(point + Vector2(11, -10), point + Vector2(11, -58), GOLD, 2)
-			draw_colored_polygon(PackedVector2Array([point + Vector2(11, -57),
-				point + Vector2(31, -53), point + Vector2(11, -45)]), coat)
