@@ -47,3 +47,5 @@ Godot 4.6.1 下共 48 项自动检查通过，新增覆盖四图树格通行、�
 Linux Xvfb/Mesa llvmpipe、1366×768，双桥石堡近景 200 人向树林下令后的 120 帧对照。V0.1.2 平均 6.6 FPS、P95 帧时 196.6 ms；V0.1.3 平均 16.8 FPS、P95 101.5 ms；两次采样均清空寻路队列。复现入口为 `.tools/godot --path . --audio-driver Dummy --resolution 1366x768 --script res://scripts/tests/visual_near.gd`。软件渲染帧率仍低于 60 FPS，Windows 实机需复验。
 
 新增单文件 Windows x64 导出预设和 CI 产物。打包时校验 PE 架构，并抽出内嵌资源包启动验证。Windows 玩家可直接运行 EXE。[试玩说明](docs/PLAYTEST_V0.1.3.md)
+
+V0.1.3 提交 `49284c8` 的 50 项自动检查全部通过，已发布并验证公开 EXE 下载。[CI 构建](https://github.com/ra1nbow233/royal_banner/actions/runs/48464308341) · [Windows EXE](https://github.com/ra1nbow233/royal_banner/releases/download/v0.1.3/RoyalBanner-v0.1.3-Windows-x64.exe)
