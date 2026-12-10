@@ -1,0 +1,26 @@
+name: Upload V0.1.3 standalone EXE
+on:
+  push:
+    branches: [release/v0.1.3-upload]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 49284c8115d9f1831ef3e4b53a3c516629e83e8d
+          persist-credentials: false
+      - name: Upload tested executable, checksum, and licenses
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48464308341 -R "$GITHUB_REPOSITORY" -n RoyalBanner-v0.1.3-Windows-x64-Standalone -D release
+          (cd release && sha256sum --check SHA256SUMS.txt)
+          cp assets/godot-license.txt release/GODOT-LICENSE.txt
+          cp assets/godot-copyright.txt release/GODOT-COPYRIGHT.txt
+          cp assets/font-license.txt release/FONT-LICENSE.txt
+          gh release upload v0.1.3 -R "$GITHUB_REPOSITORY" release/*.exe release/*.txt
