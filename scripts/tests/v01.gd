@@ -106,6 +106,7 @@ func _run() -> void:
 
 	_test_map_scale(trial)
 	_test_forest_movement(trial)
+	_test_forest_layers(trial)
 
 	print("V%s: %d/%d passed" % [ProjectSettings.get_setting("application/config/version"), checks - failures, checks])
 	quit(1 if failures else 0)
@@ -264,6 +265,29 @@ func _test_forest_movement(trial: Trial) -> void:
 		finished = finished and person.waypoint == person.path.size()
 	check(finished and occupied.size() == 21 and occupied.has(target),
 		"Entire group arrives with individual positions including the forest target")
+
+
+func _test_forest_layers(trial: Trial) -> void:
+	var tree := Vector2(13, 9)
+	var sprite := trial.person_sprites[trial.prince.id]
+	var ordered := trial.tree_layer.z_index < trial.near_layer.z_index
+	var mesh := trial.tree_layer.mesh
+	for offset in [Vector2(-0.04, 0), Vector2.ZERO, Vector2(0.04, 0)]:
+		trial.prince.ground = tree + offset
+		trial._update_visual_positions()
+		ordered = ordered and sprite.position.is_equal_approx(Trial.project_ground(trial.prince.ground))
+		ordered = ordered and trial.tree_layer.mesh == mesh
+		ordered = ordered and sprite.get_parent() == trial.near_layer
+	check(ordered and trial.near_layer.visible, "Trees remain behind retained soldiers across shared ground depth")
+	var first_texture: Texture2D
+	var shared := true
+	for person in trial.registry.all():
+		if person.role == "spear":
+			var texture := trial.person_sprites[person.id].texture
+			if first_texture == null:
+				first_texture = texture
+			shared = shared and first_texture == texture
+	check(first_texture != null and shared, "Near-view spearmen reuse their cached sprite texture")
 
 
 func send_mouse(button: MouseButton, down: bool, point: Vector2) -> void:
